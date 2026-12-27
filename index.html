@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ravi's task list</title>
+<meta name="description" content="Note daily shop tasks and see what is pending">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+body{margin:0}
+/* one column: add form, then pending, then done */
+:root{--bg:#f2f6f5;--card:#fff;--fg:#14252a;--mute:#56696e;--line:#c9d6d4;--accent:#0b6b6b;--on:#fff;--late:#a81f1f;--today:#8a5a00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a1c;--card:#172528;--fg:#e8f1f0;--mute:#9db2b5;--line:#30464a;--accent:#63c7c0;--on:#062a2a;--late:#ff8f87;--today:#f0bd5a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a1c;--card:#172528;--fg:#e8f1f0;--mute:#9db2b5;--line:#30464a;--accent:#63c7c0;--on:#062a2a;--late:#ff8f87;--today:#f0bd5a;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:480px;margin:0 auto;padding-block:20px}
+h1{font-size:1.5rem;margin:0}
+h2{font-size:1rem;margin:24px 0 8px}
+#summary,#warn{color:var(--mute);margin:4px 0 16px}
+#warn{color:var(--late)}
+form{display:grid;gap:10px}
+input[type=text],input[type=date]{width:100%;min-width:0;padding:12px;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px}
+label.check{display:flex;gap:8px;align-items:center}
+button{font:inherit;padding:10px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+li{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+.name{font-weight:600;overflow-wrap:anywhere}
+.meta{color:var(--mute);font-size:.9rem;margin:2px 0 8px}
+.late .meta{color:var(--late)}
+.today .meta{color:var(--today)}
+.done .name{text-decoration:line-through;color:var(--mute)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>Ravi's task list</h1>
+  <p id="summary"></p>
+  <p id="warn" hidden>This browser is not saving your tasks. They will be lost when you close the page.</p>
+  <form id="form">
+    <input id="name" type="text" placeholder="Task, e.g. Pay electricity bill" aria-label="Task name" maxlength="100" required>
+    <input id="due" type="date" aria-label="Due date" required>
+    <label class="check"><input id="urgent" type="checkbox"> Urgent</label>
+    <button class="main">Add task</button>
+  </form>
+  <h2>Pending</h2>
+  <ul id="pending"></ul>
+  <h2>Done</h2>
+  <ul id="done"></ul>
+</main>
+<script>
+const KEY = "ravi-tasks";
+const $ = id => document.getElementById(id);
+
+// today's date on the phone's clock, as YYYY-MM-DD
+function today() {
+  const d = new Date();
+  const two = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
+}
+
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY));
+    return Array.isArray(saved) ? saved : [];
+  } catch (e) { return []; }
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(tasks)); }
+  catch (e) { $("warn").hidden = false; }
+}
+
+let tasks = load();
+
+function button(text, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.onclick = onClick;
+  return b;
+}
+
+function card(task) {
+  const now = today();
+  const li = document.createElement("li");
+  let when = "Due " + task.due.split("-").reverse().join("-");
+  if (task.done) li.className = "done";
+  else if (task.due < now) { li.className = "late"; when = "LATE. " + when; }
+  else if (task.due === now) { li.className = "today"; when = "TODAY"; }
+
+  const name = document.createElement("div");
+  name.className = "name";
+  name.textContent = task.name;
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = (task.urgent ? "URGENT. " : "") + when;
+
+  const row = document.createElement("div");
+  row.className = "row";
+  row.append(
+    button(task.done ? "Undo" : "Mark done", () => { task.done = !task.done; save(); show(); }),
+    button("Delete", e => {
+      // first tap asks, second tap deletes
+      if (e.target.textContent === "Delete") { e.target.textContent = "Tap again to delete"; return; }
+      tasks = tasks.filter(t => t !== task);
+      save(); show();
+    })
+  );
+  li.append(name, meta, row);
+  return li;
+}
+
+function empty(text) {
+  const li = document.createElement("li");
+  li.textContent = text;
+  return li;
+}
+
+function show() {
+  // oldest due date first; urgent first on the same date
+  const sorted = [...tasks].sort((a, b) => a.due.localeCompare(b.due) || b.urgent - a.urgent);
+  const pending = sorted.filter(t => !t.done);
+  const done = sorted.filter(t => t.done);
+  $("pending").replaceChildren(...(pending.length ? pending.map(card) : [empty("Nothing pending. Add a task above.")]));
+  $("done").replaceChildren(...(done.length ? done.map(card) : [empty("Finished tasks appear here.")]));
+  const late = pending.filter(t => t.due < today()).length;
+  const now = pending.filter(t => t.due === today()).length;
+  $("summary").textContent = pending.length + " pending, " + late + " late, " + now + " due today";
+}
+
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = $("name").value.trim();
+  if (!name) { $("name").value = ""; $("name").focus(); return; }
+  tasks.push({ name, due: $("due").value, urgent: $("urgent").checked, done: false });
+  save();
+  $("form").reset();
+  $("due").value = today();
+  show();
+});
+
+$("due").value = today();
+show();
+// refresh when Ravi comes back to the page, so "today" stays correct
+document.addEventListener("visibilitychange", () => { if (!document.hidden) show(); });
+</script>
+</body>
+</html>
